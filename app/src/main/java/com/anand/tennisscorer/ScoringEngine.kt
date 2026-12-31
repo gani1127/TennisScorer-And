@@ -13,7 +13,8 @@ class ScoringEngine(
     val scoringFormat: String,
     val maximumSets: Int,
     playerNames: List<String>,
-    teamNames: List<String>? = null
+    teamNames: List<String>? = null,
+    val maximumGames: Int = 6
 ) {
 
     var playerNames: List<String> = playerNames.toList()
@@ -310,15 +311,15 @@ class ScoringEngine(
         serviceGameIndex++
 
         if (
-            games[player] >= 6 &&
+            games[player] >= maximumGames &&
             games[player] - games[1 - player] >= 2
         ) {
 
             completeSet(player)
 
         } else if (
-            games[0] == 6 &&
-            games[1] == 6
+            games[0] == maximumGames &&
+            games[1] == maximumGames
         ) {
 
             isTieBreak = true
@@ -550,6 +551,7 @@ class ScoringEngine(
 
     fun exportState(): String {
         val root = JSONObject()
+        root.put("maximumGames", maximumGames)
         root.put("games", intArrayJson(games))
         root.put("setsWon", intArrayJson(setsWon))
         root.put("points", intArrayJson(points))

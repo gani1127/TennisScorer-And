@@ -203,6 +203,10 @@ fun TennisScorerApp() {
     var matchType by remember { mutableStateOf("Singles") }
     var scoringFormat by remember { mutableStateOf("Traditional") }
     var sets by remember { mutableIntStateOf(1) }
+    var gamesPerSet by remember { mutableIntStateOf(6) }
+    var matchName by remember { mutableStateOf("") }
+    // Color belongs to the team identity, not the court position.
+    var leftSideColor by remember { mutableStateOf("blue") }
 
     var player1 by remember { mutableStateOf("") }
     var player2 by remember { mutableStateOf("") }
@@ -233,6 +237,9 @@ fun TennisScorerApp() {
             .put("matchType", matchType)
             .put("scoringFormat", scoringFormat)
             .put("maximumSets", sets)
+            .put("gamesPerSet", gamesPerSet)
+            .put("matchName", matchName.trim())
+            .put("leftSideColor", leftSideColor)
             .put("playerNames", JSONArray(names))
             .put("teamNames", JSONArray(listOf(
                 team1Name.ifBlank { "Team A" }.trim(),
@@ -274,6 +281,7 @@ fun TennisScorerApp() {
             matchType = matchType,
             scoringFormat = scoringFormat,
             maximumSets = sets,
+            maximumGames = gamesPerSet,
             playerNames = playerNames,
             teamNames = listOf(
                 team1Name.ifBlank { "Team A" }.trim(),
@@ -295,6 +303,7 @@ fun TennisScorerApp() {
 
         scoringEngine = engine
         activeMatchId = System.currentTimeMillis().toString()
+        leftSideColor = "blue"
         scoreRefresh++
         saveCurrentMatch(engine)
         currentScreen = "live"
@@ -307,6 +316,9 @@ fun TennisScorerApp() {
             matchType = payload.getString("matchType")
             scoringFormat = payload.getString("scoringFormat")
             sets = payload.getInt("maximumSets")
+            gamesPerSet = payload.optInt("gamesPerSet", 6).coerceAtLeast(1)
+            matchName = payload.optString("matchName", "")
+            leftSideColor = payload.optString("leftSideColor", "blue")
             val names = payload.getJSONArray("playerNames")
             player1 = names.optString(0)
             player2 = names.optString(1)
@@ -321,6 +333,7 @@ fun TennisScorerApp() {
                 matchType = matchType,
                 scoringFormat = scoringFormat,
                 maximumSets = sets,
+                maximumGames = gamesPerSet,
                 playerNames = if (matchType == "Singles") listOf(player1, player2)
                 else listOf(player1, player2, player3, player4),
                 teamNames = listOf(team1Name, team2Name)
@@ -384,10 +397,12 @@ fun TennisScorerApp() {
                 onScoringChange = {
                     scoringFormat = it
                 },
+                matchName = matchName,
+                onMatchNameChange = { matchName = it },
                 sets = sets,
-                onSetsChange = {
-                    sets = it
-                },
+                onSetsChange = { sets = it },
+                gamesPerSet = gamesPerSet,
+                onGamesPerSetChange = { gamesPerSet = it },
                 player1 = player1,
                 onPlayer1Change = {
                     player1 = it
@@ -485,6 +500,8 @@ fun TennisScorerApp() {
 
                 LiveMatchScreen(
                     engine = engine,
+                    matchName = matchName,
+                    leftSideColor = leftSideColor,
                     matchType = matchType,
                     playerNames = if (matchType == "Singles") {
                         listOf(player1, player2)
@@ -520,6 +537,7 @@ fun TennisScorerApp() {
                     },
                     onSwapSides = {
                         engine.swapSides()
+                        leftSideColor = if (leftSideColor == "blue") "orange" else "blue"
                         // Keep the app-level names in sync with the engine for persistence.
                         if (matchType == "Singles") {
                             val old = player1; player1 = player2; player2 = old
@@ -801,12 +819,16 @@ fun HomeMenuButton(
 
 @Composable
 fun MatchSetupScreen(
+    matchName: String,
+    onMatchNameChange: (String) -> Unit,
     matchType: String,
     onMatchTypeChange: (String) -> Unit,
     scoringFormat: String,
     onScoringChange: (String) -> Unit,
     sets: Int,
     onSetsChange: (Int) -> Unit,
+    gamesPerSet: Int,
+    onGamesPerSetChange: (Int) -> Unit,
     player1: String,
     onPlayer1Change: (String) -> Unit,
     player2: String,
@@ -882,6 +904,15 @@ fun MatchSetupScreen(
                     onMatchTypeChange("Doubles")
                 }
             }
+
+            SetupSectionTitle("Match Name (Optional)")
+            OutlinedTextField(
+                value = matchName,
+                onValueChange = onMatchNameChange,
+                label = { Text("e.g. Weekend Club Match") },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true
+            )
 
             SetupSectionTitle("Team Names")
 
@@ -1059,6 +1090,25 @@ fun MatchSetupScreen(
                 }
             }
 
+            SetupSectionTitle("Games Per Set")
+            Text(
+                text = "A set requires a 2-game lead. At a tie of one game below the selected target, the next game is played; at the selected target-all score, a tie-break starts.",
+                fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            listOf(4, 6, 8, 10).forEach { value ->
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    RadioButton(
+                        selected = gamesPerSet == value,
+                        onClick = { onGamesPerSetChange(value) }
+                    )
+                    Text("$value games (tie-break at $value–$value)")
+                }
+            }
+
             Spacer(modifier = Modifier.height(20.dp))
         }
 
@@ -1102,6 +1152,8 @@ fun MatchSetupScreen(
 @Composable
 fun LiveMatchScreen(
     engine: ScoringEngine,
+    matchName: String,
+    leftSideColor: String,
     matchType: String,
     playerNames: List<String>,
     teamNames: List<String>,
@@ -1227,7 +1279,7 @@ fun LiveMatchScreen(
         ) {
 
             Text(
-                text = "$matchType Match",
+                text = if (matchName.isBlank()) "$matchType Match" else matchName,
                 fontWeight = FontWeight.Bold,
                 fontSize = 20.sp
             )
@@ -1331,7 +1383,8 @@ fun LiveMatchScreen(
                     point = engine.pointDisplay(0),
                     games = engine.games[0],
                     sets = engine.setsWon[0],
-                    showSets = engine.maximumSets > 1
+                    showSets = engine.maximumSets > 1,
+                    teamColor = if (leftSideColor == "blue") Color(0xFF1976D2) else Color(0xFFEF6C00)
                 )
 
                 HorizontalDivider(
@@ -1343,7 +1396,8 @@ fun LiveMatchScreen(
                     point = engine.pointDisplay(1),
                     games = engine.games[1],
                     sets = engine.setsWon[1],
-                    showSets = engine.maximumSets > 1
+                    showSets = engine.maximumSets > 1,
+                    teamColor = if (leftSideColor == "blue") Color(0xFFEF6C00) else Color(0xFF1976D2)
                 )
             }
         }
@@ -1408,7 +1462,7 @@ fun LiveMatchScreen(
                     .weight(1f)
                     .height(64.dp),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = TennisGreen
+                    containerColor = if (leftSideColor == "blue") Color(0xFF1976D2) else Color(0xFFEF6C00)
                 ),
                 shape = RoundedCornerShape(10.dp)
             ) {
@@ -1426,6 +1480,9 @@ fun LiveMatchScreen(
                 modifier = Modifier
                     .weight(1f)
                     .height(64.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = if (leftSideColor == "blue") Color(0xFFEF6C00) else Color(0xFF1976D2)
+                ),
                 shape = RoundedCornerShape(10.dp)
             ) {
                 Text(
@@ -1545,7 +1602,8 @@ fun ScoreboardTeamRow(
     point: String,
     games: Int,
     sets: Int,
-    showSets: Boolean
+    showSets: Boolean,
+    teamColor: Color
 ) {
 
     Column {
@@ -1558,7 +1616,8 @@ fun ScoreboardTeamRow(
             Text(
                 text = name,
                 modifier = Modifier.weight(2f),
-                fontWeight = FontWeight.SemiBold
+                fontWeight = FontWeight.SemiBold,
+                color = teamColor
             )
 
             Text(
@@ -1567,7 +1626,7 @@ fun ScoreboardTeamRow(
                 textAlign = TextAlign.Center,
                 fontSize = 24.sp,
                 fontWeight = FontWeight.Bold,
-                color = TennisGreen
+                color = teamColor
             )
         }
 
@@ -1725,6 +1784,8 @@ private fun parseTransferredMatch(jsonText: String): JSONObject {
     require(scoringFormat == "Traditional" || scoringFormat == "No-Ad") { "Invalid scoring format" }
     val maximumSets = match.getInt("maximumSets")
     require(maximumSets == 1 || maximumSets == 3 || maximumSets == 5) { "Invalid match length" }
+    val gamesPerSet = match.optInt("gamesPerSet", 6)
+    require(gamesPerSet in 1..20) { "Invalid games-per-set setting" }
     val names = match.getJSONArray("playerNames")
     require(names.length() == if (matchType == "Singles") 2 else 4) { "Player details are incomplete" }
     for (i in 0 until names.length()) require(names.optString(i).isNotBlank()) { "Player names cannot be blank" }
@@ -1735,6 +1796,7 @@ private fun parseTransferredMatch(jsonText: String): JSONObject {
         matchType = matchType,
         scoringFormat = scoringFormat,
         maximumSets = maximumSets,
+        maximumGames = match.optInt("gamesPerSet", 6),
         playerNames = (0 until names.length()).map { names.optString(it) },
         teamNames = listOf(teams.optString(0), teams.optString(1))
     )
@@ -1819,6 +1881,8 @@ private fun createHistoryRecord(
     return JSONObject()
         .put("id", payload.optString("id"))
         .put("matchType", payload.optString("matchType"))
+        .put("matchName", payload.optString("matchName", ""))
+        .put("gamesPerSet", payload.optInt("gamesPerSet", 6))
         .put("participants", participants)
         .put("winner", engine.matchWinnerName ?: "Winner")
         .put("setScores", setScores)
@@ -1890,6 +1954,9 @@ fun ContinueMatchesScreen(
                         .padding(vertical = 6.dp)
                 ) {
                     Column(modifier = Modifier.padding(14.dp)) {
+                        if (match.optString("matchName").isNotBlank()) {
+                            Text(match.optString("matchName"), fontWeight = FontWeight.Bold, color = TennisGreen)
+                        }
                         Text(
                             text = participants,
                             fontSize = 16.sp,
@@ -1901,7 +1968,7 @@ fun ContinueMatchesScreen(
                                         3 -> "Best of 3 sets"
                                         5 -> "Best of 5 sets"
                                         else -> "1 set"
-                                    },
+                                    } + " • ${match.optInt("gamesPerSet", 6)} games per set",
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             fontSize = 13.sp,
                             modifier = Modifier.padding(top = 5.dp)
@@ -2010,6 +2077,9 @@ fun MatchHistoryScreen(
                         .padding(vertical = 6.dp)
                 ) {
                     Column(modifier = Modifier.padding(14.dp)) {
+                        if (record.optString("matchName").isNotBlank()) {
+                            Text(record.optString("matchName"), fontWeight = FontWeight.Bold, color = TennisGreen)
+                        }
                         Text(
                             text = record.optString("participants"),
                             fontWeight = FontWeight.Bold,
@@ -2031,6 +2101,7 @@ fun MatchHistoryScreen(
                             Text("MATCH DETAILS", fontWeight = FontWeight.Bold, color = TennisGreen)
                             Text("Completed: $completedDate", modifier = Modifier.padding(top = 5.dp))
                             Text("Format: ${record.optString("scoringFormat", "Traditional")} • $formatText")
+                            Text("Games per set: ${record.optInt("gamesPerSet", 6)}")
                             Text("Side A: $sideA")
                             Text("Side B: $sideB")
                             Text("Winner: ${record.optString("winner")}", fontWeight = FontWeight.SemiBold)
@@ -2117,7 +2188,7 @@ private fun csvCell(value: String): String {
 
 private fun createMatchHistoryCsv(records: List<JSONObject>): String {
     val headers = listOf(
-        "Date", "Match Type", "Scoring", "Team A / Player 1",
+        "Date", "Match Name", "Match Type", "Scoring", "Games Per Set", "Team A / Player 1",
         "Team B / Player 2", "Winner", "Set Score", "Set Results",
         "Points Won A", "Points Won B", "Games Won A", "Games Won B",
         "Tie-break Points Won A", "Tie-break Points Won B"
@@ -2143,8 +2214,8 @@ private fun createMatchHistoryCsv(records: List<JSONObject>): String {
         val setResults = record.optString("setScores", "")
         val setScore = "${setsWon.optInt(0, 0)}-${setsWon.optInt(1, 0)}"
         val values = listOf(
-            date, record.optString("matchType"), record.optString("scoringFormat"),
-            sideA, sideB, record.optString("winner"), setScore, setResults,
+            date, record.optString("matchName", ""), record.optString("matchType"), record.optString("scoringFormat"),
+            record.optInt("gamesPerSet", 6).toString(), sideA, sideB, record.optString("winner"), setScore, setResults,
             points.optInt(0, 0).toString(), points.optInt(1, 0).toString(),
             games.optInt(0, 0).toString(), games.optInt(1, 0).toString(),
             tieBreaks.optInt(0, 0).toString(), tieBreaks.optInt(1, 0).toString()
@@ -2199,12 +2270,16 @@ private fun createMatchPdf(record: JSONObject): ByteArray {
 
     line("TENNIS SCORER", titlePaint, 31f)
     line("COMPLETED MATCH SCORECARD", headingPaint, 28f)
+    if (record.optString("matchName").isNotBlank()) {
+        line("Match name: ${record.optString("matchName")}", valuePaint, 25f)
+    }
     line("Winner: ${record.optString("winner", "Unknown")}", valuePaint, 27f)
     line("Match: ${record.optString("matchType", "Tennis")} • ${record.optString("scoringFormat", "Traditional")} scoring")
     val completedAt = record.optLong("completedAt", 0L)
     val dateText = if (completedAt > 0) DateFormat.getDateTimeInstance().format(java.util.Date(completedAt)) else "Not available"
     line("Completed: $dateText")
     line("Format: ${when (record.optInt("maximumSets", 1)) { 3 -> "Best of 3 sets"; 5 -> "Best of 5 sets"; else -> "1 set match" }}")
+    line("Games per set: ${record.optInt("gamesPerSet", 6)}")
 
     y += 10f
     line("FINAL SCORE", headingPaint, 25f)
