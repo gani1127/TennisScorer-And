@@ -12,11 +12,14 @@ class ScoringEngine(
     val matchType: String,
     val scoringFormat: String,
     val maximumSets: Int,
-    val playerNames: List<String>,
+    playerNames: List<String>,
     teamNames: List<String>? = null
 ) {
 
-    private val teamNames: List<String>? = teamNames
+    var playerNames: List<String> = playerNames.toList()
+        private set
+
+    private var teamNames: List<String>? = teamNames?.toList()
 
     var games = mutableListOf(0, 0)
         private set
@@ -93,6 +96,7 @@ class ScoringEngine(
     )
 
     private val history = mutableListOf<Snapshot>()
+    private val redoHistory = mutableListOf<Snapshot>()
 
     // MARK: Service Setup
 
@@ -364,6 +368,7 @@ class ScoringEngine(
 
     private fun saveSnapshot() {
 
+        redoHistory.clear()
         history.add(
             Snapshot(
                 games = games.toList(),
@@ -384,43 +389,79 @@ class ScoringEngine(
     }
 
     fun undoLastPoint() {
+        if (history.isEmpty()) return
+        redoHistory.add(currentSnapshot())
+        restoreSnapshot(history.removeAt(history.lastIndex))
+    }
 
-        if (history.isEmpty()) {
-            return
-        }
+    fun redoLastPoint() {
+        if (redoHistory.isEmpty()) return
+        history.add(currentSnapshot())
+        restoreSnapshot(redoHistory.removeAt(redoHistory.lastIndex))
+    }
 
-        val previous = history.removeAt(history.lastIndex)
+    private fun currentSnapshot(): Snapshot = Snapshot(
+        games = games.toList(), setsWon = setsWon.toList(), points = points.toList(),
+        tieBreakPoints = tieBreakPoints.toList(), isTieBreak = isTieBreak,
+        completedSets = completedSets.toList(), matchComplete = matchComplete, winner = winner,
+        serviceGameIndex = serviceGameIndex, gamePointCount = gamePointCount,
+        pointsWon = recordedPointsWon.toList(), gamesWon = recordedGamesWon.toList(),
+        tieBreakPointsWon = recordedTieBreakPointsWon.toList()
+    )
 
+    private fun restoreSnapshot(previous: Snapshot) {
         games = previous.games.toMutableList()
         setsWon = previous.setsWon.toMutableList()
         points = previous.points.toMutableList()
-
-        tieBreakPoints =
-            previous.tieBreakPoints.toMutableList()
-
+        tieBreakPoints = previous.tieBreakPoints.toMutableList()
         isTieBreak = previous.isTieBreak
-
-        completedSets =
-            previous.completedSets.toMutableList()
-
+        completedSets = previous.completedSets.toMutableList()
         matchComplete = previous.matchComplete
         winner = previous.winner
-
         serviceGameIndex = previous.serviceGameIndex
         gamePointCount = previous.gamePointCount
-
-        recordedPointsWon =
-            previous.pointsWon.toMutableList()
-
-        recordedGamesWon =
-            previous.gamesWon.toMutableList()
-
-        recordedTieBreakPointsWon =
-            previous.tieBreakPointsWon.toMutableList()
+        recordedPointsWon = previous.pointsWon.toMutableList()
+        recordedGamesWon = previous.gamesWon.toMutableList()
+        recordedTieBreakPointsWon = previous.tieBreakPointsWon.toMutableList()
     }
 
-    val canUndo: Boolean
-        get() = history.isNotEmpty()
+    val canUndo: Boolean get() = history.isNotEmpty()
+    val canRedo: Boolean get() = redoHistory.isNotEmpty()
+
+    /** Swaps court sides while keeping each team's score and statistics attached to it. */
+    fun swapSides() {
+        fun swapped(values: List<Int>) = listOf(values[1], values[0])
+        games = swapped(games).toMutableList()
+        setsWon = swapped(setsWon).toMutableList()
+        points = swapped(points).toMutableList()
+        tieBreakPoints = swapped(tieBreakPoints).toMutableList()
+        recordedPointsWon = swapped(recordedPointsWon).toMutableList()
+        recordedGamesWon = swapped(recordedGamesWon).toMutableList()
+        recordedTieBreakPointsWon = swapped(recordedTieBreakPointsWon).toMutableList()
+        completedSets = completedSets.map { SetResult(it.teamBGames, it.teamAGames) }.toMutableList()
+        winner = winner?.let { 1 - it }
+
+        if (matchType == "Doubles" && playerNames.size >= 4) {
+            playerNames = playerNames.subList(2, 4) + playerNames.subList(0, 2)
+        } else if (playerNames.size >= 2) {
+            playerNames = listOf(playerNames[1], playerNames[0])
+        }
+        teamNames = teamNames?.let { if (it.size >= 2) listOf(it[1], it[0]) else it }
+        serviceOrder = serviceOrder?.map { index ->
+            if (matchType == "Doubles") when (index) { 0 -> 2; 1 -> 3; 2 -> 0; else -> 1 }
+            else 1 - index
+        }
+
+        fun transform(s: Snapshot) = s.copy(
+            games = swapped(s.games), setsWon = swapped(s.setsWon), points = swapped(s.points),
+            tieBreakPoints = swapped(s.tieBreakPoints),
+            completedSets = s.completedSets.map { SetResult(it.teamBGames, it.teamAGames) },
+            winner = s.winner?.let { 1 - it }, pointsWon = swapped(s.pointsWon),
+            gamesWon = swapped(s.gamesWon), tieBreakPointsWon = swapped(s.tieBreakPointsWon)
+        )
+        for (i in history.indices) history[i] = transform(history[i])
+        for (i in redoHistory.indices) redoHistory[i] = transform(redoHistory[i])
+    }
 
     // MARK: Point Display
 
@@ -527,6 +568,9 @@ class ScoringEngine(
         val undoArray = JSONArray()
         history.forEach { undoArray.put(snapshotToJson(it)) }
         root.put("undoHistory", undoArray)
+        val redoArray = JSONArray()
+        redoHistory.forEach { redoArray.put(snapshotToJson(it)) }
+        root.put("redoHistory", redoArray)
         return root.toString()
     }
 
@@ -553,6 +597,11 @@ class ScoringEngine(
         val undoArray = root.optJSONArray("undoHistory") ?: JSONArray()
         for (index in 0 until undoArray.length()) {
             history.add(jsonToSnapshot(undoArray.getJSONObject(index)))
+        }
+        redoHistory.clear()
+        val redoArray = root.optJSONArray("redoHistory") ?: JSONArray()
+        for (index in 0 until redoArray.length()) {
+            redoHistory.add(jsonToSnapshot(redoArray.getJSONObject(index)))
         }
     }
 

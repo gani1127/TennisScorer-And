@@ -413,6 +413,14 @@ fun TennisScorerApp() {
                     team2Name = it
                 },
                 firstServerIndex = firstServerIndex,
+                onSwapTeamA = {
+                    val old = player1; player1 = player2; player2 = old
+                    if (firstServerIndex == 0) firstServerIndex = 1 else if (firstServerIndex == 1) firstServerIndex = 0
+                },
+                onSwapTeamB = {
+                    val old = player3; player3 = player4; player4 = old
+                    if (firstServerIndex == 2) firstServerIndex = 3 else if (firstServerIndex == 3) firstServerIndex = 2
+                },
                 onFirstServerChange = {
                     firstServerIndex = it
                 },
@@ -501,11 +509,28 @@ fun TennisScorerApp() {
 
                     },
                     onUndo = {
-
                         engine.undoLastPoint()
                         saveCurrentMatch(engine)
                         scoreRefresh++
-
+                    },
+                    onRedo = {
+                        engine.redoLastPoint()
+                        saveCurrentMatch(engine)
+                        scoreRefresh++
+                    },
+                    onSwapSides = {
+                        engine.swapSides()
+                        // Keep the app-level names in sync with the engine for persistence.
+                        if (matchType == "Singles") {
+                            val old = player1; player1 = player2; player2 = old
+                        } else {
+                            val old1 = player1; val old2 = player2
+                            player1 = player3; player2 = player4
+                            player3 = old1; player4 = old2
+                        }
+                        val oldTeam = team1Name; team1Name = team2Name; team2Name = oldTeam
+                        saveCurrentMatch(engine)
+                        scoreRefresh++
                     }
                 )
             }
@@ -796,6 +821,8 @@ fun MatchSetupScreen(
     onTeam2Change: (String) -> Unit,
     firstServerIndex: Int,
     onFirstServerChange: (Int) -> Unit,
+    onSwapTeamA: () -> Unit,
+    onSwapTeamB: () -> Unit,
     canStart: Boolean,
     onBack: () -> Unit,
     onStart: () -> Unit
@@ -914,6 +941,9 @@ fun MatchSetupScreen(
                     player2,
                     onPlayer2Change
                 )
+                TextButton(onClick = onSwapTeamA, modifier = Modifier.align(Alignment.End)) {
+                    Text("⇅ Swap Team A players")
+                }
 
                 HorizontalDivider(
                     modifier = Modifier.padding(vertical = 10.dp)
@@ -935,6 +965,9 @@ fun MatchSetupScreen(
                     player4,
                     onPlayer4Change
                 )
+                TextButton(onClick = onSwapTeamB, modifier = Modifier.align(Alignment.End)) {
+                    Text("⇅ Swap Team B players")
+                }
             }
 
             SetupSectionTitle("First Server")
@@ -1074,7 +1107,9 @@ fun LiveMatchScreen(
     teamNames: List<String>,
     refreshKey: Int,
     onPoint: (Int) -> Unit,
-    onUndo: () -> Unit
+    onUndo: () -> Unit,
+    onRedo: () -> Unit,
+    onSwapSides: () -> Unit
 ) {
 
     // Reading refreshKey causes Compose to redraw after scoring.
@@ -1230,19 +1265,19 @@ fun LiveMatchScreen(
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
 
-                Text(
-                    text = "SETS",
-                    fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-
-                Text(
-                    text = engine.setDisplay,
-                    fontSize = 34.sp,
-                    fontWeight = FontWeight.Bold
-                )
-
-                Spacer(modifier = Modifier.height(8.dp))
+                if (engine.maximumSets > 1) {
+                    Text(
+                        text = "SETS",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = engine.setDisplay,
+                        fontSize = 34.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                }
 
                 Text(
                     text = if (engine.isTieBreak) {
@@ -1295,7 +1330,8 @@ fun LiveMatchScreen(
                     name = scoreboardNameA,
                     point = engine.pointDisplay(0),
                     games = engine.games[0],
-                    sets = engine.setsWon[0]
+                    sets = engine.setsWon[0],
+                    showSets = engine.maximumSets > 1
                 )
 
                 HorizontalDivider(
@@ -1306,7 +1342,8 @@ fun LiveMatchScreen(
                     name = scoreboardNameB,
                     point = engine.pointDisplay(1),
                     games = engine.games[1],
-                    sets = engine.setsWon[1]
+                    sets = engine.setsWon[1],
+                    showSets = engine.maximumSets > 1
                 )
             }
         }
@@ -1402,60 +1439,45 @@ fun LiveMatchScreen(
 
         Spacer(modifier = Modifier.height(8.dp))
 
-        // Undo is now centred directly below the award-point buttons.
-        OutlinedButton(
-            onClick = onUndo,
-            enabled = engine.canUndo,
-            modifier = Modifier
-                .widthIn(min = 140.dp)
-                .height(44.dp),
-            shape = RoundedCornerShape(10.dp)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.Center
         ) {
-            Text(
-                text = "UNDO LAST POINT",
-                fontWeight = FontWeight.SemiBold
-            )
-        }
-
-        Spacer(modifier = Modifier.height(22.dp))
-
-        Text(
-            text = "MATCH STATISTICS",
-            fontSize = 17.sp,
-            fontWeight = FontWeight.Bold
-        )
-
-        Spacer(modifier = Modifier.height(10.dp))
-
-        Card(
-            modifier = Modifier.fillMaxWidth()
-        ) {
-
-            Column(
-                modifier = Modifier.padding(14.dp)
-            ) {
-
-                StatisticRow(
-                    label = "Points won",
-                    teamA = engine.pointsWon[0].toString(),
-                    teamB = engine.pointsWon[1].toString()
-                )
-
-                StatisticRow(
-                    label = "Games won",
-                    teamA = engine.gamesWon[0].toString(),
-                    teamB = engine.gamesWon[1].toString()
-                )
-
-                StatisticRow(
-                    label = "Tie-break points won",
-                    teamA = engine.tieBreakPointsWon[0].toString(),
-                    teamB = engine.tieBreakPointsWon[1].toString()
-                )
+            OutlinedButton(onClick = onSwapSides, shape = RoundedCornerShape(10.dp)) {
+                Text("⇄ SWAP SIDES", fontWeight = FontWeight.SemiBold)
             }
         }
 
-        Spacer(modifier = Modifier.height(20.dp))
+        Spacer(modifier = Modifier.height(8.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally)
+        ) {
+            OutlinedButton(
+                onClick = onUndo,
+                enabled = engine.canUndo,
+                shape = RoundedCornerShape(10.dp)
+            ) { Text("UNDO", fontWeight = FontWeight.SemiBold) }
+            OutlinedButton(
+                onClick = onRedo,
+                enabled = engine.canRedo,
+                shape = RoundedCornerShape(10.dp)
+            ) { Text("REDO", fontWeight = FontWeight.SemiBold) }
+        }
+
+        if (engine.matchComplete) {
+            Spacer(modifier = Modifier.height(18.dp))
+            Text("FINAL MATCH STATISTICS", fontSize = 17.sp, fontWeight = FontWeight.Bold)
+            Spacer(modifier = Modifier.height(10.dp))
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(14.dp)) {
+                    StatisticRow("Points won", engine.pointsWon[0].toString(), engine.pointsWon[1].toString())
+                    StatisticRow("Games won", engine.gamesWon[0].toString(), engine.gamesWon[1].toString())
+                    StatisticRow("Sets won", engine.setsWon[0].toString(), engine.setsWon[1].toString())
+                    StatisticRow("Tie-break points won", engine.tieBreakPointsWon[0].toString(), engine.tieBreakPointsWon[1].toString())
+                }
+            }
+        }
 
         if (engine.completedSets.isNotEmpty()) {
 
@@ -1522,7 +1544,8 @@ fun ScoreboardTeamRow(
     name: String,
     point: String,
     games: Int,
-    sets: Int
+    sets: Int,
+    showSets: Boolean
 ) {
 
     Column {
@@ -1549,7 +1572,7 @@ fun ScoreboardTeamRow(
         }
 
         Text(
-            text = "Games: $games  |  Sets: $sets",
+            text = if (showSets) "Games: $games  |  Sets: $sets" else "Games: $games",
             fontSize = 12.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
